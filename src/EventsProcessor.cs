@@ -197,8 +197,81 @@ namespace ConsoleIntegration
                         }
 
                         UI.Get<DungeonHudScreen>().RefreshHealth();
-                    });
                     }, "deferred_mission_");
+                }
+                else if (eventId == "food")
+                {
+                    log.Msg($"Восстановление калорий активного оперативника (в бою)");
+                    statusManager.EnqueueDeferredAction((IModContext context) => {
+                        var creatures = context.State.Get<Creatures>();
+                        Player player = creatures.Player;
+                        player.CreatureData.Starvation.Restore(player.CreatureData.Starvation.MaxLevel);
+                    }, "deferred_mission_");
+                }
+                else if (eventId == "spawn_items")
+                {
+                    if (!jsonData.TryGetValue("items", out var itemsObj) || itemsObj == null || itemsObj is JArray == false)
+                    {
+                        return $"Missing or invalid 'items' array in event JSON. '{jsonString}'";
+                    }
+
+                    JArray itemsArray = (JArray)itemsObj;
+                    
+                    foreach (var itemData in itemsArray)
+                    {
+                        if (itemData is JObject itemObject)
+                        {
+                            if (!itemObject.TryGetValue("id", out var idObj) || idObj == null)
+                            {
+                                log.Warning($"Skipping item in 'items' array due to missing 'id'.");
+                                continue;
+                            }
+                            string itemId = idObj.ToString();
+
+                            int count = 1;
+                            if (itemObject.TryGetValue("count", out var countObj) && countObj != null)
+                            {
+                                if (int.TryParse(countObj.ToString(), out int parsedCount))
+                                {
+                                    count = Math.Max(1, parsedCount);
+                                }
+                                else
+                                {
+                                    log.Warning($"Invalid count for item '{itemId}', defaulting to 1.");
+                                    count = 1;
+                                }
+                            }
+
+                            log.Msg($"Спавн предметов (в бою) {itemId} x {count}");
+
+                            string currentItemId = itemId;
+                            int currentCount = count;
+
+                            statusManager.EnqueueDeferredAction((IModContext context) => {
+                                var creatures = context.State.Get<Creatures>();
+                                var itemsOnFloor = context.State.Get<ItemsOnFloor>();
+                                var mapGrid = context.State.Get<MapGrid>();
+                                Player player = creatures.Player;
+                                CellPosition playerPos = player.CreatureData.Position;
+
+                                BasePickupItem item = SingletonMonoBehaviour<ItemFactory>.Instance.CreateForInventory(currentItemId, randomizeConditionAndCapacity: true);
+                                if (item == null)
+                                {
+                                    log.Warning($"Не удалось создать предмет '{currentItemId}'.");
+                                    return;
+                                }
+                                if (currentCount > item.MaxStack) currentCount = item.MaxStack;
+                                item.StackCount = (short)currentCount;
+
+                                ItemOnFloorSystem.SpawnItem(itemsOnFloor, mapGrid, item, playerPos);
+                            }, "deferred_mission_");
+                        }
+                        else
+                        {
+                            log.Warning($"Item in 'items' array is not a valid object.");
+                        }
+                    }
+                    message = "";
                 }
                 else
                 {
