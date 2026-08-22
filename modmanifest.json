@@ -1,0 +1,7 @@
+{
+  "UniqueModName": "Senpasi_ConsoleIntegration",
+  "Assemblies": [
+    "ConsoleIntegration.dll"
+  ],
+  "Dependencies": []
+}
