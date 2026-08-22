@@ -1,5 +1,5 @@
 # quasimorph_streamer_console_mod
-Universal Streamer Console integration mod for Quasimorph
+[Universal Streamer Console](https://github.com/Senpasi/StreamerConsole) integration mod for Quasimorph.
 
 This is an example mod showing how to integrate with the console.
 The following events have been implemented:
