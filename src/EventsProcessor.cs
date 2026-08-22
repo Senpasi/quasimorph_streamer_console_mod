@@ -42,17 +42,17 @@ namespace ConsoleIntegration
 
         public static void OnDungeonUpdateAfterGameLoop(IModContext context, StatusManager statusManager)
         {
-            ExecuteDeferredActions(context, statusManager);
+            ExecuteDeferredActions(context, statusManager, "deferred_mission_");
         }
 
         public static void OnSpaceUpdateAfterGameLoop(IModContext context, StatusManager statusManager)
         {
-            ExecuteDeferredActions(context, statusManager);
+            ExecuteDeferredActions(context, statusManager, "deferred_space_");
         }
 
-        private static void ExecuteDeferredActions(IModContext context, StatusManager statusManager)
+        private static void ExecuteDeferredActions(IModContext context, StatusManager statusManager, string prefix)
         {
-            var deferredActions = statusManager.GetStatusesByPrefix("deferred_action_");
+            var deferredActions = statusManager.GetStatusesByPrefix(prefix);
             foreach (var (key, status) in deferredActions)
             {
                 if (status is DeferredActionStatus deferredStatus)
@@ -107,7 +107,7 @@ namespace ConsoleIntegration
                         var list = new List<string>(Data.DamageTypes.Ids);
                         var woundTypeId = WoundSystem.GetWoundTypeIdByDmgType(list[UnityEngine.Random.Range(0, list.Count)]);
                         WoundSystem.AddWound(slot, woundTypeId, player, WoundCategory.Normal);
-                    });
+                    }, "deferred_mission_");
                     message = "";
                 }
                 else if (eventId == "cure")
@@ -118,7 +118,7 @@ namespace ConsoleIntegration
                         Player player = creatures.Player;
                         player.CreatureData.Health.Value = player.CreatureData.Health.MaxValue;
                         UI.Get<DungeonHudScreen>().RefreshHealth();
-                    });
+                    }, "deferred_mission_");
                 }
                 else if (eventId == "cure_wound")
                 {
@@ -160,7 +160,7 @@ namespace ConsoleIntegration
 
                         AugmentationSystem.ReapplyBonusEffects(player.CreatureData, rndWound.WoundSlotId);
                         UI.Get<DungeonHudScreen>().RefreshHealth();
-                    });
+                    }, "deferred_mission_");
                 }
                 else if (eventId == "cure_all_wounds")
                 {
@@ -198,6 +198,7 @@ namespace ConsoleIntegration
 
                         UI.Get<DungeonHudScreen>().RefreshHealth();
                     });
+                    }, "deferred_mission_");
                 }
                 else
                 {

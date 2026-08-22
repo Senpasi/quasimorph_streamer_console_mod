@@ -110,10 +110,10 @@ namespace ConsoleIntegration
             }
         }
 
-        public string EnqueueDeferredAction(Action<IModContext> action)
+        public string EnqueueDeferredAction(Action<IModContext> action, string prefix = "deferred_action_")
         {
             var guid = Guid.NewGuid().ToString("N");
-            var key = "deferred_action_" + guid;
+            var key = prefix + guid;
             var status = new DeferredActionStatus(action);
             AddStatus(key, status);
             return key;
