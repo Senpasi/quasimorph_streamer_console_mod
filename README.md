@@ -48,18 +48,32 @@ The game sends JSON events to the console through `game-event-pipe`. The console
 
 #### Supported `event_id` Values
 
-| `event_id` | Description |
-|------------|-------------|
-| `custom_event` | Custom user-defined event (placeholder for extensibility). |
-| `rnd_wound` | Apply a random wound to the active operative (during combat). |
-| `cure` | Fully restore HP of the active operative. |
-| `cure_wound` | Heal one random wound on the active operative. |
-| `cure_all_wounds` | Heal all wounds on the active operative. |
+| `event_id`        | Description                                                   |
+|-------------------|---------------------------------------------------------------|
+| `custom_event`    | Custom user-defined event (placeholder for extensibility).    |
+| `rnd_wound`       | Apply a random wound to the active operative (during combat). |
+| `cure`            | Fully restore HP of the active operative.                     |
+| `cure_wound`      | Heal one random wound on the active operative.                |
+| `cure_all_wounds` | Heal all wounds on the active operative.                      |
+| `food`            | Restore starvation.                                           |
+| `spawn_items`     | Spawn items.                                                  |
+|                   |                        |
 
 #### Example
 
 ```json
 {"event_id": "cure", "name": "Heal operative"}
+```
+or spawn weapon:
+```json
+{
+  "event_id": "spawn_items", 
+  "name": "Spawn assault riffle",
+  "items": [
+    {"id": "sun_laser_assault_1"},
+    {"id": "battery_basic_ammo", "count": 40}
+  ]
+}
 ```
 
 ### Console → Game (Responses)
