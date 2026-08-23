@@ -57,7 +57,13 @@ namespace ConsoleIntegration
             {
                 if (status is DeferredActionStatus deferredStatus)
                 {
-                    deferredStatus.InvokeAction(context);
+                    try {
+                        deferredStatus.InvokeAction(context);
+                    }
+                    catch (Exception ex)
+                    {
+                        Plugin.Logger.LogException(ex);
+                    }
                     statusManager.RemoveStatus(key);
                 }
             }
