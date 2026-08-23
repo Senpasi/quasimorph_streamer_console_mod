@@ -279,6 +279,150 @@ namespace ConsoleIntegration
                     }
                     message = "";
                 }
+                else if (eventId == "spawn_enemies")
+                {
+                    log.Msg($"Спавн дополнительного противника (в бою)");
+
+                    List<(string mobClassId, int count)> specificUnits = null;
+                    if (jsonData.TryGetValue("units", out var unitsObj) && unitsObj is JArray unitsArray)
+                    {
+                        specificUnits = new List<(string, int)>();
+                        foreach (var unitData in unitsArray)
+                        {
+                            if (unitData is JObject unitObject)
+                            {
+                                if (!unitObject.TryGetValue("id", out var idObj) || idObj == null)
+                                {
+                                    log.Warning($"Skipping unit in 'units' array due to missing 'id'.");
+                                    continue;
+                                }
+                                string mobClassId = idObj.ToString();
+
+                                int count = 1;
+                                if (unitObject.TryGetValue("count", out var countObj) && countObj != null)
+                                {
+                                    if (int.TryParse(countObj.ToString(), out int parsedCount))
+                                    {
+                                        count = Math.Max(1, parsedCount);
+                                    }
+                                    else
+                                    {
+                                        log.Warning($"Invalid count for unit '{mobClassId}', defaulting to 1.");
+                                    }
+                                }
+
+                                specificUnits.Add((mobClassId, count));
+                            }
+                        }
+                        if (specificUnits.Count == 0) specificUnits = null;
+                    }
+
+                    statusManager.EnqueueDeferredAction((IModContext context) => {
+                        var state = context.State;
+                        var creatures = state.Get<Creatures>();
+                        var mapGrid = state.Get<MapGrid>();
+                        var mercenaries = state.Get<Mercenaries>();
+                        var perkFactory = state.Get<PerkFactory>();
+                        var difficulty = state.Get<Difficulty>();
+                        var raidMetadata = state.Get<RaidMetadata>();
+                        var turnController = state.Get<TurnController>();
+                        var statistics = state.Get<Statistics>();
+                        var debugData = state.Get<DungeonGeneratedDebugData>();
+                        var factions = state.Get<Factions>();
+                        var missions = state.Get<Missions>();
+                        var locationMetadata = state.Get<LocationMetadata>();
+
+                        if (locationMetadata.Plan == null)
+                        {
+                            log.Warning($"locationMetadata.Plan is null skip units spawn");
+                            return;
+                        }
+
+                        var mission = missions.Get(raidMetadata);
+                        var faction = factions.Get(mission.VictimFactionId);
+                        int techLevel = Mathf.Max(mission.MinTechLevel, faction.CurrentTechLevel);
+                        string factionId = faction.Id;
+                        CellPosition playerPos = creatures.Player.CreatureData.Position;
+
+                        // Определяем список mobClassId для спавна
+                        List<(string mobClassId, int count, bool isLeader)> spawnList = new List<(string, int, bool)>();
+
+                        if (specificUnits != null)
+                        {
+                            // Конкретный спавн
+                            foreach (var (mobClassId, count) in specificUnits)
+                            {
+                                for (int i = 0; i < count; i++)
+                                {
+                                    spawnList.Add((mobClassId, 1, false));
+                                }
+                            }
+                        }
+                        else
+                        {
+                            // Случайный спавн через дроп-таблицы текущей локации
+                            var monstersTableIds = locationMetadata.Plan.MonstersTableIds;
+                            float points = locationMetadata.Plan.MonstersPointsLimit / 2f;
+
+                            var units = UnitGenerationSystem.GenerateUnitsByPoints(
+                                statistics, difficulty, monstersTableIds, factionId,
+                                points, techLevel,
+                                new UnitGenerationConditions { IgnoreImmobile = true }
+                            );
+
+                            foreach (var unit in units)
+                            {
+                                unit.GroupIndex = raidMetadata.FreeGroupIndex++;
+                                foreach (var member in unit)
+                                {
+                                    spawnList.Add((member.MobClassId, 1, member.IsLeader));
+                                }
+                            }
+                        }
+
+                        if (spawnList.Count == 0)
+                        {
+                            log.Warning("Не удалось сгенерировать противников для спавна.");
+                            return;
+                        }
+
+                        // Спавним каждого
+                        int groupIndex = raidMetadata.FreeGroupIndex++;
+                        foreach (var (mobClassId, _, isLeader) in spawnList)
+                        {
+                            var spawnPos = SpawnSystem.FindValidSpawnPoint(
+                                mapGrid, creatures, playerPos, 5, 1000
+                            );
+
+                            if (spawnPos.Equals(CellPosition.Zero))
+                            {
+                                log.Warning($"Не удалось найти точку спавна для '{mobClassId}'.");
+                                continue;
+                            }
+
+                            var monster = CreatureSystem.SpawnMonsterFromMobClass(
+                                mercenaries, perkFactory, difficulty,
+                                creatures, raidMetadata, turnController,
+                                mobClassId, spawnPos,
+                                groupIndex: groupIndex,
+                                spawnEquipment: true,
+                                isLeader: isLeader,
+                                techLevelLimit: techLevel,
+                                factionId: factionId
+                            );
+
+                            if (monster != null)
+                            {
+                                log.Msg($"Спавнен: '{mobClassId}' на ({spawnPos.X}, {spawnPos.Y})");
+                            }
+                            else
+                            {
+                                log.Warning($"Не удалось создать монстра '{mobClassId}'.");
+                            }
+                        }
+                    }, "deferred_mission_");
+                    message = "";
+                }
                 else
                 {
                     log.Warning($"Unknown event received: {eventId}");

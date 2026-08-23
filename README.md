@@ -7,6 +7,8 @@ The following events have been implemented:
 - remove random wound (cure_wound)
 - remove all wounds (cure_all_wounds)
 - recover HP (cure)
+- spawn items
+- spawn enemies near player
 
 
 The mod communicates with the console using the named pipes protocol:
@@ -48,16 +50,16 @@ The game sends JSON events to the console through `game-event-pipe`. The console
 
 #### Supported `event_id` Values
 
-| `event_id`        | Description                                                   |
-|-------------------|---------------------------------------------------------------|
-| `custom_event`    | Custom user-defined event (placeholder for extensibility).    |
-| `rnd_wound`       | Apply a random wound to the active operative (during combat). |
-| `cure`            | Fully restore HP of the active operative.                     |
-| `cure_wound`      | Heal one random wound on the active operative.                |
-| `cure_all_wounds` | Heal all wounds on the active operative.                      |
-| `food`            | Restore starvation.                                           |
-| `spawn_items`     | Spawn items.                                                  |
-|                   |                        |
+| `event_id`        | Description                                                                                              |
+|-------------------|----------------------------------------------------------------------------------------------------------|
+| `custom_event`    | Custom user-defined event (placeholder for extensibility).                                               |
+| `rnd_wound`       | Apply a random wound to the active operative (during combat).                                            |
+| `cure`            | Fully restore HP of the active operative.                                                                |
+| `cure_wound`      | Heal one random wound on the active operative.                                                           |
+| `cure_all_wounds` | Heal all wounds on the active operative.                                                                 |
+| `food`            | Restore starvation.                                                                                      |
+| `spawn_items`     | Spawn items.                                                                                             |
+| `spawn_enemies`   | Spawn enemies group. If units is undefined spawns random level enemies with Plan.MonstersPointsLimit / 2 |
 
 #### Example
 
@@ -75,6 +77,22 @@ or spawn weapon:
   ]
 }
 ```
+or spawn units:
+```json
+{
+  "event_id": "spawn_enemies", 
+  "name": "Spawn enemies",
+  "units": [
+    {"id": "clonewarrior"},
+    {"id": "plb_cyborg_battle", "count": 2}
+  ]
+}
+```
+
+#### Where can I find item and enemy IDs?
+The easiest way to find item IDs - [game wiki](https://quasimorph.wiki.gg/wiki/Quasimorph_Wiki).
+Enemy IDs are not listed on the wiki, so you will have to use a complex path - analyzing the Quasimorph_Data\resources.assets file.
+To do this I used the AssetBundleExtractor program, then looking for TextAsset. The most interesting was config_units with mobclasses table, i put it in [_docs/config_units_mobclasses.md](_docs/config_units_mobclasses.md) (for game version 1.0.2).
 
 ### Console → Game (Responses)
 
@@ -93,5 +111,5 @@ Currently the game does not parse console responses for display — they are que
 To add a new event:
 
 1. Add a new `else if` branch for the `event_id` in `EventsProcessor.ProcessEvent()`.
-2. Optionally enqueue a deferred action via `statusManager.EnqueueDeferredAction()` to avoid blocking the event loop.
+2. I recommend enqueue a deferred action via `statusManager.EnqueueDeferredAction()` to avoid blocking the event loop and multithread problems.
 3. Document the new `event_id` in this README.
