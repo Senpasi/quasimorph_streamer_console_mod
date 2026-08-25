@@ -40,6 +40,111 @@ namespace ConsoleIntegration
             }
         }
 
+        /// <summary>
+        /// Обертка для рандомизации массива (items/units).
+        /// Возвращает новый JArray-накопитель, в котором:
+        ///  - узлы с полем "choose" разрешаются в один случайный дочерний элемент (с учетом weight);
+        ///  - узлы с полем "bonus" раскрываются во все дочерние элементы;
+        ///  - обычные узлы добавляются как есть.
+        /// </summary>
+        private static JArray RandomizeArray(JArray source)
+        {
+            var accumulator = new JArray();
+            if (source == null) return accumulator;
+
+            foreach (var node in source)
+            {
+                ProcessNode(node, accumulator);
+            }
+            return accumulator;
+        }
+
+        /// <summary>
+        /// Рекурсивно обрабатывает один узел и добавляет результат в накопитель.
+        /// </summary>
+        private static void ProcessNode(JToken node, JArray accumulator)
+        {
+            if (node is JObject obj)
+            {
+                if (obj.TryGetValue("dummy", out var dummyObj) && bool.TryParse(dummyObj.ToString(), out var isDummy) && isDummy)
+                {
+                    return;
+                }
+                bool handled = false;
+
+                // choose: один случайный дочерний элемент с учетом weight
+                if (obj.TryGetValue("choose", out var chooseObj) && chooseObj is JArray chooseArray)
+                {
+                    var picked = PickWeightedRandom(chooseArray);
+                    if (picked != null)
+                    {
+                        ProcessNode(picked, accumulator);
+                    }
+                    handled = true;
+                }
+
+                // bonus: все дочерние элементы
+                if (obj.TryGetValue("all", out var bonusObj) && bonusObj is JArray bonusArray)
+                {
+                    foreach (var child in bonusArray)
+                    {
+                        ProcessNode(child, accumulator);
+                    }
+                    handled = true;
+                }
+
+                // обычный узел — добавляем как есть
+                if (!handled)
+                {
+                    accumulator.Add(obj);
+                }
+            }
+            else
+            {
+                // не объект — добавляем как есть
+                accumulator.Add(node);
+            }
+        }
+
+        /// <summary>
+        /// Выбирает один случайный элемент из массива с учетом поля weight.
+        /// Если все веса нулевые — равномерный выбор.
+        /// </summary>
+        private static JToken PickWeightedRandom(JArray options)
+        {
+            if (options == null || options.Count == 0) return null;
+
+            var weights = new List<int>(options.Count);
+            int totalWeight = 0;
+            foreach (var opt in options)
+            {
+                int w = 1;
+                if (opt is JObject o && o.TryGetValue("weight", out var wObj) && int.TryParse(wObj.ToString(), out int parsed))
+                {
+                    w = Math.Max(0, parsed);
+                }
+                weights.Add(w);
+                totalWeight += w;
+            }
+
+            if (totalWeight <= 0)
+            {
+                return options[UnityEngine.Random.Range(0, options.Count)];
+            }
+
+            int roll = UnityEngine.Random.Range(0, totalWeight);
+            int cumulative = 0;
+            for (int i = 0; i < options.Count; i++)
+            {
+                cumulative += weights[i];
+                if (roll < cumulative)
+                {
+                    return options[i];
+                }
+            }
+            return options[options.Count - 1];
+        }
+
         public static void OnDungeonUpdateAfterGameLoop(IModContext context, StatusManager statusManager)
         {
             ExecuteDeferredActions(context, statusManager, "deferred_mission_");
@@ -222,7 +327,9 @@ namespace ConsoleIntegration
                     }
 
                     JArray itemsArray = (JArray)itemsObj;
-                    
+
+                    itemsArray = RandomizeArray(itemsArray);
+
                     foreach (var itemData in itemsArray)
                     {
                         if (itemData is JObject itemObject)
@@ -286,6 +393,8 @@ namespace ConsoleIntegration
                     List<(string mobClassId, int count)> specificUnits = null;
                     if (jsonData.TryGetValue("units", out var unitsObj) && unitsObj is JArray unitsArray)
                     {
+                        unitsArray = RandomizeArray(unitsArray);
+
                         specificUnits = new List<(string, int)>();
                         foreach (var unitData in unitsArray)
                         {
