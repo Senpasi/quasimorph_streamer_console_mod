@@ -386,6 +386,77 @@ namespace ConsoleIntegration
                     }
                     message = "";
                 }
+                else if (eventId == "add_cargo")
+                {
+                    if (!jsonData.TryGetValue("items", out var itemsObj) || itemsObj == null || itemsObj is JArray == false)
+                    {
+                        return $"Missing or invalid 'items' array in event JSON. '{jsonString}'";
+                    }
+
+                    JArray itemsArray = (JArray)itemsObj;
+
+                    itemsArray = RandomizeArray(itemsArray);
+
+                    foreach (var itemData in itemsArray)
+                    {
+                        if (itemData is JObject itemObject)
+                        {
+                            if (!itemObject.TryGetValue("id", out var idObj) || idObj == null)
+                            {
+                                log.Warning($"Skipping item in 'items' array due to missing 'id'.");
+                                continue;
+                            }
+                            string itemId = idObj.ToString();
+
+                            int count = 1;
+                            if (itemObject.TryGetValue("count", out var countObj) && countObj != null)
+                            {
+                                if (int.TryParse(countObj.ToString(), out int parsedCount))
+                                {
+                                    count = Math.Max(1, parsedCount);
+                                }
+                                else
+                                {
+                                    log.Warning($"Invalid count for item '{itemId}', defaulting to 1.");
+                                    count = 1;
+                                }
+                            }
+
+                            log.Msg($"Спавн предметов (в трюм) {itemId} x {count}");
+
+                            string currentItemId = itemId;
+                            int currentCount = count;
+
+                            statusManager.EnqueueDeferredAction((IModContext context) => {
+                                BasePickupItem item = SingletonMonoBehaviour<ItemFactory>.Instance.CreateForInventory(currentItemId);
+                                if (item == null)
+                                {
+                                    log.Warning($"Не удалось создать предмет '{currentItemId}'.");
+                                    return;
+                                }
+                                if (currentCount > item.MaxStack) currentCount = item.MaxStack;
+                                item.StackCount = (short)currentCount;
+
+                                var spaceTime = context.State.Get<SpaceTime>();
+                                var magnumCargo = context.State.Get<MagnumCargo>();
+
+                                if (spaceTime != null && magnumCargo != null && magnumCargo.ShipCargo != null && magnumCargo.ShipCargo.Count > 0)
+                                {
+                                    MagnumCargoSystem.AddCargo(magnumCargo, spaceTime, item, magnumCargo.ShipCargo[0]);
+                                }
+                                else
+                                {
+                                    log.Warning($"SpaceTime, MagnumCargo or ShipCargo is null/empty. Не удалось добавить '{currentItemId}' в трюм.");
+                                }
+                            }, "deferred_space_");
+                        }
+                        else
+                        {
+                            log.Warning($"Item in 'items' array is not a valid object.");
+                        }
+                    }
+                    message = "";
+                }
                 else if (eventId == "spawn_enemies")
                 {
                     log.Msg($"Спавн дополнительного противника (в бою)");
