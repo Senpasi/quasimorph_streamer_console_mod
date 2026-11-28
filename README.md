@@ -16,10 +16,8 @@ On non-steam versions:
 - Extract the zip archive into the created folder.
 
 On steam versions:
-- Install any mod from steam workshop
-- Find it's folder (usual C:\SteamLibrary\steamapps\workshop\content\2059170\xxx)
-- Extract the zip archive into this folder
-- Optional: you can append dll's filename in "modmanifest.json" if you want to use both mods
+- Create "LocalUserPresets" folder in %USERPROFILE%\AppData\LocalLow\Magnum Scriptum LTD\Quasimorph
+- Extract the zip archive into the created folder.
 
 The mod communicates with the console using the named pipes protocol:
 

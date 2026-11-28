@@ -4,6 +4,7 @@ using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.Design.Serialization;
+using System.Reflection;
 using UnityEngine;
 
 namespace ConsoleIntegration
@@ -38,6 +39,71 @@ namespace ConsoleIntegration
             {
                 return token.ToObject<Dictionary<string, object>>();
             }
+        }
+
+        /// <summary>
+        /// Вызывает статический метод по имени, подбирая перегрузку под переданные аргументы
+        /// и подставляя значения по умолчанию для остальных параметров.
+        /// Это позволяет вызывать методы, чьи сигнатуры (число опциональных параметров)
+        /// различаются между версиями игры, из одного и того же DLL.
+        /// </summary>
+        private static bool TryInvokeStatic(Type type, string methodName, object[] args, out object result)
+        {
+            result = null;
+            MethodInfo target = null;
+
+            foreach (var m in type.GetMethods(BindingFlags.Public | BindingFlags.Static))
+            {
+                if (m.Name != methodName) continue;
+
+                var ps = m.GetParameters();
+                if (ps.Length < args.Length) continue;
+
+                bool argsOk = true;
+                for (int i = 0; i < args.Length; i++)
+                {
+                    var pt = ps[i].ParameterType;
+                    if (args[i] == null)
+                    {
+                        // null допустим только для ссылочных типов
+                        if (pt.IsValueType && Nullable.GetUnderlyingType(pt) == null)
+                        {
+                            argsOk = false; break;
+                        }
+                        continue;
+                    }
+                    if (!pt.IsInstanceOfType(args[i]))
+                    {
+                        argsOk = false; break;
+                    }
+                }
+                if (!argsOk) continue;
+
+                // Все «хвостовые» параметры, для которых мы не передали значение, обязаны иметь default
+                bool tailHasDefaults = true;
+                for (int i = args.Length; i < ps.Length; i++)
+                {
+                    if (!ps[i].HasDefaultValue) { tailHasDefaults = false; break; }
+                }
+                if (!tailHasDefaults) continue;
+
+                target = m;
+                break;
+            }
+
+            if (target == null) return false;
+
+            var tp = target.GetParameters();
+            var full = new object[tp.Length];
+            for (int i = 0; i < tp.Length; i++)
+            {
+                full[i] = i < args.Length
+                    ? args[i]
+                    : (tp[i].HasDefaultValue ? tp[i].DefaultValue : null);
+            }
+
+            result = target.Invoke(null, full);
+            return true;
         }
 
         /// <summary>
@@ -376,7 +442,12 @@ namespace ConsoleIntegration
                                 if (currentCount > item.MaxStack) currentCount = item.MaxStack;
                                 item.StackCount = (short)currentCount;
 
-                                ItemOnFloorSystem.SpawnItem(itemsOnFloor, mapGrid, item, playerPos);
+                                if (!TryInvokeStatic(typeof(ItemOnFloorSystem), "SpawnItem",
+                                        new object[] { itemsOnFloor, mapGrid, item, playerPos }, out _))
+                                {
+                                    log.Warning($"Не удалось вызвать ItemOnFloorSystem.SpawnItem (несовместимая сигнатура версии игры).");
+                                    return;
+                                }
                             }, "deferred_mission_");
                         }
                         else
@@ -507,7 +578,7 @@ namespace ConsoleIntegration
                         var raidMetadata = state.Get<RaidMetadata>();
                         var turnController = state.Get<TurnController>();
                         var statistics = state.Get<Statistics>();
-                        var debugData = state.Get<DungeonGeneratedDebugData>();
+                        //var debugData = state.Get<DungeonGeneratedDebugData>();
                         var factions = state.Get<Factions>();
                         var missions = state.Get<Missions>();
                         var locationMetadata = state.Get<LocationMetadata>();
