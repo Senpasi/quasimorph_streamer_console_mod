@@ -107,6 +107,87 @@ namespace ConsoleIntegration
         }
 
         /// <summary>
+        /// Преобразует направление в сторону света по-русски (в дательном падеже, для "к ...").
+        /// Соответствие осей: X = запад/восток, Y = юг/север.
+        /// </summary>
+        private static string DirectionToCompassRu(Direction dir)
+        {
+            switch (dir)
+            {
+                case Direction.Up: return "северу";
+                case Direction.Down: return "югу";
+                case Direction.Left: return "западу";
+                case Direction.Right: return "востоку";
+                case Direction.LeftUp: return "северо-западу";
+                case Direction.RightUp: return "северо-востоку";
+                case Direction.LeftDown: return "юго-западу";
+                case Direction.RightDown: return "юго-востоку";
+                default: return "вам";
+            }
+        }
+
+        private static readonly FieldInfo _locDictField =
+            typeof(Localization).GetField("currentDict", BindingFlags.NonPublic | BindingFlags.Instance);
+
+        /// <summary>
+        /// Подбирает LocalizationId так, чтобы ключ "monster.&lt;id&gt;.name" реально существовал.
+        /// Сканирует загруженный словарь локализации по префиксу "monster.&lt;mobClassId&gt;" и подбирает
+        /// faction-specific ключ, предпочитая вариант с нужным полом.
+        /// </summary>
+        private static void FixMonsterLocalizationId(CreatureData cd)
+        {
+            if (cd == null || _locDictField == null) return;
+
+            var dict = _locDictField.GetValue(Singleton<Localization>.Instance) as Dictionary<string, string>;
+            if (dict == null) return;
+
+            string mob = cd.MobClassId;
+            string genderSuffix = (cd.Gender == Gender.None)
+                ? string.Empty
+                : ("_" + cd.Gender.ToString().ToLowerInvariant());
+
+            // 1) Уже валидный — ничего не делаем.
+            if (dict.ContainsKey("monster." + cd.LocalizationId + ".name")) return;
+
+            // 2) Точный faction-specific + пол, затем любой faction-specific.
+            string prefix = "monster." + mob + "_";
+            string anyFactionFallback = null;
+            foreach (var key in dict.Keys)
+            {
+                if (!key.StartsWith(prefix) || !key.EndsWith(".name")) continue;
+
+                // id = между "monster." и ".name", должно начинаться с "<mob>_"
+                string id = key.Substring("monster.".Length, key.Length - "monster.".Length - ".name".Length);
+                if (!id.StartsWith(mob + "_")) continue;
+
+                string rest = id.Substring(mob.Length + 1); // "<faction>[_<gender>]"
+                if (genderSuffix.Length > 0 && rest.EndsWith(genderSuffix))
+                {
+                    cd.LocalizationId = id;
+                    Plugin.Logger.Msg($"Подобран ключ '{key}' -> LocalizationId='{id}' для '{mob}'");
+                    return;
+                }
+                anyFactionFallback ??= id;
+            }
+
+            // 3) Faction-agnostic варианты.
+            if (dict.ContainsKey("monster." + mob + ".name")) { cd.LocalizationId = mob; return; }
+            if (genderSuffix.Length > 0 && dict.ContainsKey("monster." + mob + genderSuffix + ".name"))
+            { cd.LocalizationId = mob + genderSuffix; return; }
+
+            // 4) Любой faction-specific ключ (другой пол) — лучше, чем сырой тег.
+            if (anyFactionFallback != null)
+            {
+                cd.LocalizationId = anyFactionFallback;
+                Plugin.Logger.Msg($"Подобран (пол не совпал) LocalizationId='{anyFactionFallback}' для '{mob}'");
+                return;
+            }
+
+            // 5) Ключа нет нигде — это пробел локализации того мода, что определяет моба; чиним не здесь.
+            Plugin.Logger.Warning($"Нет ни одного перевода для '{mob}' (пол='{cd.Gender}'). Журнал покажет сырой ключ.");
+        }
+
+        /// <summary>
         /// Обертка для рандомизации массива (items/units).
         /// Возвращает новый JArray-накопитель, в котором:
         ///  - узлы с полем "choose" разрешаются в один случайный дочерний элемент (с учетом weight);
@@ -284,6 +365,7 @@ namespace ConsoleIntegration
                         var list = new List<string>(Data.DamageTypes.Ids);
                         var woundTypeId = WoundSystem.GetWoundTypeIdByDmgType(list[UnityEngine.Random.Range(0, list.Count)]);
                         WoundSystem.AddWound(slot, woundTypeId, player, WoundCategory.Normal);
+                        UI.Staff.NotificationPanel.AddNotification($"Ой!");
                     }, "deferred_mission_");
                     message = "";
                 }
@@ -295,6 +377,7 @@ namespace ConsoleIntegration
                         Player player = creatures.Player;
                         player.CreatureData.Health.Value = player.CreatureData.Health.MaxValue;
                         UI.Get<DungeonHudScreen>().RefreshHealth();
+                        UI.Staff.NotificationPanel.AddNotification($"Очки здоровья восстановлены");
                     }, "deferred_mission_");
                 }
                 else if (eventId == "cure_wound")
@@ -315,6 +398,7 @@ namespace ConsoleIntegration
                         }
                         if (wounds.Count == 0)
                         {
+                            UI.Staff.NotificationPanel.AddNotification($"У оперативника нет ран для исцеления");
                             log.Msg("У оперативника нет ран для исцеления.");
                             return;
                         }
@@ -337,6 +421,7 @@ namespace ConsoleIntegration
 
                         AugmentationSystem.ReapplyBonusEffects(player.CreatureData, rndWound.WoundSlotId);
                         UI.Get<DungeonHudScreen>().RefreshHealth();
+                        UI.Staff.NotificationPanel.AddNotification($"Исцеление случайной раны");
                     }, "deferred_mission_");
                 }
                 else if (eventId == "cure_all_wounds")
@@ -374,6 +459,7 @@ namespace ConsoleIntegration
                         }
 
                         UI.Get<DungeonHudScreen>().RefreshHealth();
+                        UI.Staff.NotificationPanel.AddNotification($"Исцеление всех ран активного оперативника");
                     }, "deferred_mission_");
                 }
                 else if (eventId == "food")
@@ -383,6 +469,7 @@ namespace ConsoleIntegration
                         var creatures = context.State.Get<Creatures>();
                         Player player = creatures.Player;
                         player.CreatureData.Starvation.Restore(player.CreatureData.Starvation.MaxLevel);
+                        UI.Staff.NotificationPanel.AddNotification($"Восстановление калорий активного оперативника");
                     }, "deferred_mission_");
                 }
                 else if (eventId == "spawn_items")
@@ -639,6 +726,9 @@ namespace ConsoleIntegration
 
                         // Спавним каждого
                         int groupIndex = raidMetadata.FreeGroupIndex++;
+                        int spawnedCount = 0;
+                        CellPosition nearestEnemyPos = CellPosition.Zero;
+                        float nearestDist = float.MaxValue;
                         foreach (var (mobClassId, _, isLeader) in spawnList)
                         {
                             var spawnPos = SpawnSystem.FindValidSpawnPoint(
@@ -664,12 +754,29 @@ namespace ConsoleIntegration
 
                             if (monster != null)
                             {
+                                spawnedCount++;
+                                FixMonsterLocalizationId(monster.CreatureData);
+                                float d = playerPos.Distance(spawnPos);
+                                if (d < nearestDist)
+                                {
+                                    nearestDist = d;
+                                    nearestEnemyPos = spawnPos;
+                                }
                                 log.Msg($"Спавнен: '{mobClassId}' на ({spawnPos.X}, {spawnPos.Y})");
                             }
                             else
                             {
                                 log.Warning($"Не удалось создать монстра '{mobClassId}'.");
                             }
+                        }
+                        if (spawnedCount > 0)
+                        {
+                            int dist = Mathf.RoundToInt(nearestDist);
+                            string compass = DirectionToCompassRu(playerPos.CalcDirection(nearestEnemyPos));
+                            string notifyText = spawnedCount == 1
+                                ? $"Подкрепление противника: враг к {compass}, ~{dist} кл."
+                                : $"Подкрепление противника: новые враги x{spawnedCount}! Ближайший к {compass}, ~{dist} кл.";
+                            UI.Staff.NotificationPanel.AddNotification(notifyText);
                         }
                     }, "deferred_mission_");
                     message = "";
