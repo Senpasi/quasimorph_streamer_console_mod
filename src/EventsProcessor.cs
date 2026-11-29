@@ -601,6 +601,9 @@ namespace ConsoleIntegration
                                 if (spaceTime != null && magnumCargo != null && magnumCargo.ShipCargo != null && magnumCargo.ShipCargo.Count > 0)
                                 {
                                     MagnumCargoSystem.AddCargo(magnumCargo, spaceTime, item, magnumCargo.ShipCargo[0]);
+
+                                    string itemName = Localization.Get("item." + currentItemId + ".name");
+                                    UI.Staff.NotificationPanel.AddNotification($"Груз принят: {itemName} x{currentCount}");
                                 }
                                 else
                                 {
