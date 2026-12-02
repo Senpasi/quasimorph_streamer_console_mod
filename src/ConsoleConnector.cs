@@ -35,8 +35,6 @@ namespace ConsoleIntegration
 
         private readonly IConsoleLogger logger;
 
-        public event Action<string> OnMessageReceived;
-
         public ConsoleConnector(string readPipe = DEFAULT_READ_PIPE, string writePipe = DEFAULT_WRITE_PIPE, IConsoleLogger logger = null)
         {
             this.readPipeName = readPipe;
@@ -129,9 +127,11 @@ namespace ConsoleIntegration
                                     if (receiveQueue.Count >= MAX_QUEUE_SIZE)
                                         receiveQueue.TryDequeue(out _);
 
+                                    // ВАЖНО: этот поток (пайп-тред) НИКОГДА не вызывает игровой код
+                                    // и не трогает Unity API. Сообщение лишь кладётся в
+                                    // потокобезопасную очередь; вся обработка выполняется на
+                                    // main-потоке (см. Plugin.PumpIncomingEvents).
                                     receiveQueue.Enqueue(message);
-                                    OnMessageReceived?.Invoke(message);
-                                    logger.Msg($"Received: {message}");
                                 }
                             }
                         }
@@ -194,6 +194,10 @@ namespace ConsoleIntegration
             sendQueue.Enqueue(message);
         }
 
+        /// <summary>
+        /// Потокобезопасно извлекает одно входящее сообщение из очереди, накопленной пайп-тредом.
+        /// Вызывается с main-потока, чтобы перенести обработку событий в главный поток.
+        /// </summary>
         public bool TryReceiveMessage(out string message) => receiveQueue.TryDequeue(out message);
 
         public void Dispose()

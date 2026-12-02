@@ -33,14 +33,12 @@ namespace ConsoleIntegration
         [Hook(ModHookType.AfterConfigsLoaded)]
         public static void AfterConfig(IModContext context)
         {
-
             Directory.CreateDirectory(ConfigDirectories.ModPersistenceFolder);
 
             Config = ModConfig.LoadConfig(ConfigDirectories.ConfigPath);
 
             statusManager = new StatusManager();
             connector = new ConsoleConnector(logger: Logger);
-            connector.OnMessageReceived += OnConsoleMessage;
             connector.Start();
             new Harmony("Senpasi_" + ConfigDirectories.ModAssemblyName).PatchAll();
 
@@ -50,15 +48,44 @@ namespace ConsoleIntegration
                 connector = null;
             };
         }
-        private static void OnConsoleMessage(string yaml)
+
+        /// <summary>
+        /// Максимум событий, разбираемых за один кадр, чтобы всплеск сообщений не мог подвесить main-поток.
+        /// </summary>
+        private const int MAX_EVENTS_PER_UPDATE = 16;
+
+        /// <summary>
+        /// Достаёт накопленные пайп-тредом сообщения
+        /// и выполняет их обработку (EventsProcessor.ProcessEvent + SendResponse) в главном потоке.
+        /// </summary>
+        private static void PumpIncomingEvents()
         {
-            string response = EventsProcessor.ProcessEvent(yaml, statusManager);
-            connector.SendResponse(response);
+            if (connector == null || statusManager == null) return;
+
+            int processed = 0;
+            while (processed < MAX_EVENTS_PER_UPDATE && connector.TryReceiveMessage(out string message))
+            {
+                processed++;
+                string response;
+                try
+                {
+                    Logger.Msg($"Received: {message}");
+                    response = EventsProcessor.ProcessEvent(message, statusManager);
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogException(ex);
+                    response = $"Failed to process event. Error: {ex.Message}";
+                }
+
+                connector.SendResponse(response);
+            }
         }
 
         [Hook(ModHookType.DungeonUpdateAfterGameLoop)]
         public static void OnDungeonUpdateAfterGameLoop(IModContext context)
         {
+            PumpIncomingEvents();
             statusManager.Update(1f / 60f);
             EventsProcessor.OnDungeonUpdateAfterGameLoop(context, statusManager);
         }
@@ -66,6 +93,7 @@ namespace ConsoleIntegration
         [Hook(ModHookType.SpaceUpdateAfterGameLoop)]
         public static void OnSpaceUpdateAfterGameLoop(IModContext context)
         {
+            PumpIncomingEvents();
             statusManager.Update(1f / 60f);
             EventsProcessor.OnSpaceUpdateAfterGameLoop(context, statusManager);
         }
