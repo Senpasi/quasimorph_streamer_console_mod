@@ -13,6 +13,15 @@ namespace ConsoleIntegration
     {
 
         /// <summary>
+        /// Логирует предупреждение и одновременно дублирует его в стрим-консоль.
+        /// </summary>
+        private static void Warn(string msg)
+        {
+            Plugin.Logger.Warning(msg);
+            Plugin.connector?.SendResponse("⚠ " + msg);
+        }
+
+        /// <summary>
         /// Рекурсивно преобразует JToken в Dictionary<string, object> для удобства работы
         /// </summary>
         private static Dictionary<string, object> ConvertToDict(JToken token)
@@ -292,6 +301,75 @@ namespace ConsoleIntegration
             return options[options.Count - 1];
         }
 
+        /// <summary>
+        /// Компактно расставляет <paramref name="count"/> точек вокруг якоря <paramref name="anchor"/>:
+        /// сначала сам якорь, затем клетки квадратной спирали с минимальным зазором <paramref name="minSpacing"/>.
+        /// Возвращает не больше <paramref name="count"/> валидных точек (может вернуть меньше).
+        /// </summary>
+        private static List<CellPosition> FindClusterSpawnPoints(
+            MapGrid mapGrid, Creatures creatures, CellPosition anchor,
+            int count, int minSpacing = 1, int maxSpiralRadius = 6)
+        {
+            var points = new List<CellPosition>();
+            if (count <= 0) return points;
+
+            if (IsClusterCellValid(mapGrid, creatures, anchor, points, minSpacing))
+                points.Add(anchor);
+
+            var candidates = new List<CellPosition>();
+            for (int radius = 1; points.Count < count && radius <= maxSpiralRadius; radius++)
+            {
+                candidates.Clear();
+                for (int dx = -radius; dx <= radius; dx++)
+                    for (int dy = -radius; dy <= radius; dy++)
+                    {
+                        // только периметр квадрата данного радиуса
+                        if (Mathf.Max(Math.Abs(dx), Math.Abs(dy)) != radius) continue;
+                        candidates.Add(new CellPosition(anchor.X + dx, anchor.Y + dy));
+                    }
+
+                    // перемешиваем периметр, чтобы группа не была предсказуемо «квадратной»
+                    for (int i = candidates.Count - 1; i > 0; i--)
+                    {
+                        int j = UnityEngine.Random.Range(0, i + 1);
+                        (candidates[i], candidates[j]) = (candidates[j], candidates[i]);
+                    }
+
+                    foreach (var pos in candidates)
+                    {
+                        if (points.Count >= count) break;
+                        if (IsClusterCellValid(mapGrid, creatures, pos, points, minSpacing))
+                            points.Add(pos);
+                    }
+            }
+            return points;
+        }
+
+        /// <summary>
+        /// Валидность клетки для кластера: достижимый пол, без двери/объекта/существа,
+        /// и с соблюдением зазора <paramref name="minSpacing"/> от уже выбранных точек.
+        /// </summary>
+        private static bool IsClusterCellValid(
+            MapGrid mapGrid, Creatures creatures, CellPosition pos,
+            List<CellPosition> chosen, int minSpacing)
+        {
+            if (pos.X < 1 || pos.X >= mapGrid.MaxWidth ||
+                pos.Y < 1 || pos.Y >= mapGrid.MaxHeight)
+                return false;
+
+            var cell = mapGrid.GetCell(pos.X, pos.Y);
+            if (!cell.ReachableCellFlag || !cell.IsFloor ||
+                cell.IsDoor || cell.IsObjBlockPass ||
+                creatures.GetCreature(pos.X, pos.Y) != null)
+                return false;
+
+            foreach (var p in chosen)
+                if (CellPosition.Distance(p, pos) < minSpacing)
+                    return false;
+
+            return true;
+        }
+
         public static void OnDungeonUpdateAfterGameLoop(IModContext context, StatusManager statusManager)
         {
             ExecuteDeferredActions(context, statusManager, "deferred_mission_");
@@ -315,6 +393,7 @@ namespace ConsoleIntegration
                     catch (Exception ex)
                     {
                         Plugin.Logger.LogException(ex);
+                        Plugin.connector?.SendResponse($"⚠ Ошибка отложенного действия: {ex.Message}");
                     }
                     statusManager.RemoveStatus(key);
                 }
@@ -489,7 +568,7 @@ namespace ConsoleIntegration
                         {
                             if (!itemObject.TryGetValue("id", out var idObj) || idObj == null)
                             {
-                                log.Warning($"Skipping item in 'items' array due to missing 'id'.");
+                                Warn($"Skipping item in 'items' array due to missing 'id'.");
                                 continue;
                             }
                             string itemId = idObj.ToString();
@@ -503,7 +582,7 @@ namespace ConsoleIntegration
                                 }
                                 else
                                 {
-                                    log.Warning($"Invalid count for item '{itemId}', defaulting to 1.");
+                                    Warn($"Invalid count for item '{itemId}', defaulting to 1.");
                                     count = 1;
                                 }
                             }
@@ -523,7 +602,7 @@ namespace ConsoleIntegration
                                 BasePickupItem item = SingletonMonoBehaviour<ItemFactory>.Instance.CreateForInventory(currentItemId, randomizeConditionAndCapacity: true);
                                 if (item == null)
                                 {
-                                    log.Warning($"Не удалось создать предмет '{currentItemId}'.");
+                                    Warn($"Не удалось создать предмет '{currentItemId}'.");
                                     return;
                                 }
                                 if (currentCount > item.MaxStack) currentCount = item.MaxStack;
@@ -532,14 +611,14 @@ namespace ConsoleIntegration
                                 if (!TryInvokeStatic(typeof(ItemOnFloorSystem), "SpawnItem",
                                         new object[] { itemsOnFloor, mapGrid, item, playerPos }, out _))
                                 {
-                                    log.Warning($"Не удалось вызвать ItemOnFloorSystem.SpawnItem (несовместимая сигнатура версии игры).");
+                                    Warn($"Не удалось вызвать ItemOnFloorSystem.SpawnItem (несовместимая сигнатура версии игры).");
                                     return;
                                 }
                             }, "deferred_mission_");
                         }
                         else
                         {
-                            log.Warning($"Item in 'items' array is not a valid object.");
+                            Warn($"Item in 'items' array is not a valid object.");
                         }
                     }
                     message = "";
@@ -561,7 +640,7 @@ namespace ConsoleIntegration
                         {
                             if (!itemObject.TryGetValue("id", out var idObj) || idObj == null)
                             {
-                                log.Warning($"Skipping item in 'items' array due to missing 'id'.");
+                                Warn($"Skipping item in 'items' array due to missing 'id'.");
                                 continue;
                             }
                             string itemId = idObj.ToString();
@@ -575,7 +654,7 @@ namespace ConsoleIntegration
                                 }
                                 else
                                 {
-                                    log.Warning($"Invalid count for item '{itemId}', defaulting to 1.");
+                                    Warn($"Invalid count for item '{itemId}', defaulting to 1.");
                                     count = 1;
                                 }
                             }
@@ -589,10 +668,13 @@ namespace ConsoleIntegration
                                 BasePickupItem item = SingletonMonoBehaviour<ItemFactory>.Instance.CreateForInventory(currentItemId);
                                 if (item == null)
                                 {
-                                    log.Warning($"Не удалось создать предмет '{currentItemId}'.");
+                                    Warn($"Не удалось создать предмет '{currentItemId}'.");
                                     return;
                                 }
-                                if (currentCount > item.MaxStack) currentCount = item.MaxStack;
+                                if (currentCount > item.MaxStack){
+                                    Warn($"Количество предметов '{currentItemId}' в событии {currentCount} превышает размер стопки {item.MaxStack}.");
+                                    currentCount = item.MaxStack;
+                                }
                                 item.StackCount = (short)currentCount;
 
                                 var spaceTime = context.State.Get<SpaceTime>();
@@ -607,13 +689,13 @@ namespace ConsoleIntegration
                                 }
                                 else
                                 {
-                                    log.Warning($"SpaceTime, MagnumCargo or ShipCargo is null/empty. Не удалось добавить '{currentItemId}' в трюм.");
+                                    Warn($"SpaceTime, MagnumCargo or ShipCargo is null/empty. Не удалось добавить '{currentItemId}' в трюм.");
                                 }
                             }, "deferred_space_");
                         }
                         else
                         {
-                            log.Warning($"Item in 'items' array is not a valid object.");
+                            Warn($"Item in 'items' array is not a valid object.");
                         }
                     }
                     message = "";
@@ -621,6 +703,15 @@ namespace ConsoleIntegration
                 else if (eventId == "spawn_enemies")
                 {
                     log.Msg($"Спавн дополнительного противника (в бою)");
+
+                    int minRadius = 5;
+                    int maxRadius = 0;
+                    if (jsonData.TryGetValue("min_radius", out var minRObj) && minRObj != null &&
+                        int.TryParse(minRObj.ToString(), out var parsedMin))
+                        minRadius = Math.Max(0, parsedMin);
+                    if (jsonData.TryGetValue("max_radius", out var maxRObj) && maxRObj != null &&
+                        int.TryParse(maxRObj.ToString(), out var parsedMax))
+                        maxRadius = Math.Max(0, parsedMax);
 
                     List<(string mobClassId, int count)> specificUnits = null;
                     if (jsonData.TryGetValue("units", out var unitsObj) && unitsObj is JArray unitsArray)
@@ -634,7 +725,7 @@ namespace ConsoleIntegration
                             {
                                 if (!unitObject.TryGetValue("id", out var idObj) || idObj == null)
                                 {
-                                    log.Warning($"Skipping unit in 'units' array due to missing 'id'.");
+                                    Warn($"Skipping unit in 'units' array due to missing 'id'.");
                                     continue;
                                 }
                                 string mobClassId = idObj.ToString();
@@ -648,7 +739,7 @@ namespace ConsoleIntegration
                                     }
                                     else
                                     {
-                                        log.Warning($"Invalid count for unit '{mobClassId}', defaulting to 1.");
+                                        Warn($"Invalid count for unit '{mobClassId}', defaulting to 1.");
                                     }
                                 }
 
@@ -675,7 +766,7 @@ namespace ConsoleIntegration
 
                         if (locationMetadata.Plan == null)
                         {
-                            log.Warning($"locationMetadata.Plan is null skip units spawn");
+                            Warn($"locationMetadata.Plan is null skip units spawn");
                             return;
                         }
 
@@ -723,24 +814,35 @@ namespace ConsoleIntegration
 
                         if (spawnList.Count == 0)
                         {
-                            log.Warning("Не удалось сгенерировать противников для спавна.");
+                            Warn("Не удалось сгенерировать противников для спавна.");
                             return;
                         }
 
                         // Спавним каждого
                         int groupIndex = raidMetadata.FreeGroupIndex++;
-                        int spawnedCount = 0;
-                        CellPosition nearestEnemyPos = CellPosition.Zero;
-                        float nearestDist = float.MaxValue;
-                        foreach (var (mobClassId, _, isLeader) in spawnList)
+                        var anchor = SpawnSystem.FindValidSpawnPoint(
+                            mapGrid, creatures, playerPos, minRadius, 1000, maxRadius);
+                        if (anchor.Equals(CellPosition.Zero))
                         {
-                            var spawnPos = SpawnSystem.FindValidSpawnPoint(
-                                mapGrid, creatures, playerPos, 5, 1000
-                            );
+                            Warn("Не удалось найти валидную точку-якорь для группы противников.");
+                            return;
+                        }
+                        var clusterPoints = FindClusterSpawnPoints(
+                            mapGrid, creatures, anchor, spawnList.Count, minSpacing: 1, maxSpiralRadius: 6);
+
+                        int spawnedCount = 0;
+                        for (int idx = 0; idx < spawnList.Count; idx++)
+                        {
+                            var (mobClassId, _, isLeader) = spawnList[idx];
+
+                            CellPosition spawnPos = idx < clusterPoints.Count
+                                ? clusterPoints[idx]
+                                : SpawnSystem.FindValidSpawnPoint(
+                                    mapGrid, creatures, anchor, 0, 200, 8);
 
                             if (spawnPos.Equals(CellPosition.Zero))
                             {
-                                log.Warning($"Не удалось найти точку спавна для '{mobClassId}'.");
+                                Warn($"Не удалось найти точку спавна для '{mobClassId}'.");
                                 continue;
                             }
 
@@ -759,34 +861,29 @@ namespace ConsoleIntegration
                             {
                                 spawnedCount++;
                                 FixMonsterLocalizationId(monster.CreatureData);
-                                float d = playerPos.Distance(spawnPos);
-                                if (d < nearestDist)
-                                {
-                                    nearestDist = d;
-                                    nearestEnemyPos = spawnPos;
-                                }
                                 log.Msg($"Спавнен: '{mobClassId}' на ({spawnPos.X}, {spawnPos.Y})");
                             }
                             else
                             {
-                                log.Warning($"Не удалось создать монстра '{mobClassId}'.");
+                                Warn($"Не удалось создать юнит '{mobClassId}'.");
                             }
                         }
                         if (spawnedCount > 0)
                         {
-                            int dist = Mathf.RoundToInt(nearestDist);
-                            string compass = DirectionToCompassRu(playerPos.CalcDirection(nearestEnemyPos));
+                            int dist = Mathf.RoundToInt(playerPos.Distance(anchor));
+                            string compass = DirectionToCompassRu(playerPos.CalcDirection(anchor));
                             string notifyText = spawnedCount == 1
                                 ? $"Подкрепление противника: враг к {compass}, ~{dist} кл."
-                                : $"Подкрепление противника: новые враги x{spawnedCount}! Ближайший к {compass}, ~{dist} кл.";
+                                : $"Подкрепление противника: новые враги x{spawnedCount}! К {compass}, ~{dist} кл.";
                             UI.Staff.NotificationPanel.AddNotification(notifyText);
+                            Plugin.connector?.SendResponse("⚠ " + notifyText);
                         }
                     }, "deferred_mission_");
                     message = "";
                 }
                 else
                 {
-                    log.Warning($"Unknown event received: {eventId}");
+                    Plugin.Logger.Warning($"Unknown event received: {eventId}");
                     return "Unknown event received: " + eventId;
                 }
 
